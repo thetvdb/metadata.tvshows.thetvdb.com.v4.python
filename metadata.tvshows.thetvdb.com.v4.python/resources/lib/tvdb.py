@@ -549,8 +549,8 @@ def get_artworks_from_show(show: dict, language: str = 'eng'):
             return 1, score
         return 0, score
 
-    artworks = show.get("artworks", [{}])
-    seasons = show.get("seasons", [{}])
+    artworks = show.get("artworks", [])
+    seasons = show.get("seasons", [])
     banners = []
     posters = []
     fanarts = []
