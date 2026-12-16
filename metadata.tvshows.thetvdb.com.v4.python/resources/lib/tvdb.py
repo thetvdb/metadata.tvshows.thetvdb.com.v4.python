@@ -1,7 +1,9 @@
 import collections
 import enum
+import threading
 import time
 import urllib.parse
+from concurrent.futures import ThreadPoolExecutor
 from email.utils import parsedate_to_datetime
 
 import xbmc
@@ -27,6 +29,9 @@ CACHE_SIZE = 32  # shows' records, episode lists' pages and searches
 EPISODE_CACHE_SIZE = 16  # episodes' records, asked for once a scan, apart so as not to push
 #                          the shows out
 _now = time.monotonic
+# How many episodes' records are fetched at once: the one Kodi asks for and the next ones listed
+FETCHERS = 4
+LISTS_KEPT = 4  # the episode lists given whose order is kept
 
 
 class Answers:
@@ -36,22 +41,53 @@ class Answers:
     def __init__(self, size):
         self.size = size
         self._answers = collections.OrderedDict()  # url -> (when it came, answer)
+        self._lock = threading.Lock()
 
     def get(self, url):
-        kept = self._answers.get(url)
-        if kept is None:
-            return None
-        if _now() - kept[0] > CACHE_AGE:
-            del self._answers[url]
-            return None
-        self._answers.move_to_end(url)
-        return kept[1]
+        with self._lock:
+            kept = self._answers.get(url)
+            if kept is None:
+                return None
+            if _now() - kept[0] > CACHE_AGE:
+                del self._answers[url]
+                return None
+            self._answers.move_to_end(url)
+            return kept[1]
 
     def put(self, url, answer):
-        self._answers[url] = (_now(), answer)
-        self._answers.move_to_end(url)
-        while len(self._answers) > self.size:
-            self._answers.popitem(last=False)
+        with self._lock:
+            self._answers[url] = (_now(), answer)
+            self._answers.move_to_end(url)
+            while len(self._answers) > self.size:
+                self._answers.popitem(last=False)
+
+
+class Listed:
+    """The order of the last episode lists given, each for CACHE_AGE. Kodi asks for the details
+    of a show's episodes after its list, one at a time and nearly always in the list's order."""
+
+    def __init__(self, size):
+        self.size = size
+        self._lists = collections.OrderedDict()  # show id -> (when, ids, {id: position})
+
+    def put(self, show_id, ids):
+        ids = [str(id) for id in ids]
+        positions = {}
+        for position, id in enumerate(ids):
+            positions.setdefault(id, position)
+        self._lists[str(show_id)] = (_now(), ids, positions)
+        self._lists.move_to_end(str(show_id))
+        while len(self._lists) > self.size:
+            self._lists.popitem(last=False)
+
+    def after(self, id, count):
+        """The ids of the up to count episodes listed next after episode id, from the last list
+        that has it"""
+        for when, ids, positions in reversed(list(self._lists.values())):
+            position = positions.get(str(id))
+            if position is not None and _now() - when <= CACHE_AGE:
+                return ids[position + 1:position + 1 + count]
+        return []
 
 
 class RequestFailed(Exception):
@@ -162,6 +198,7 @@ class Request:
         # Logs in and gives the token, when first needed and when it has expired
         self.login = login
         self.auth_token = None
+        self._login_lock = threading.Lock()
         self.cache = Answers(CACHE_SIZE)
         self.episode_cache = Answers(EPISODE_CACHE_SIZE)
 
@@ -180,13 +217,13 @@ class Request:
         answer = cache.get(url)
         if answer:
             return answer
+        token = None
         for expired in (False, True):
-            if self.auth_token is None or expired:
-                self.auth_token = self.login()
+            token = self._token(stale=token if expired else None)
             headers = {
                 'User-Agent': USER_AGENT,
                 'Accept': 'application/json',
-                'Authorization': f'Bearer {self.auth_token}'
+                'Authorization': f'Bearer {token}'
             }
             response = send(f'Request {url}', lambda: requests.get(
                 url, headers=headers, timeout=TIMEOUT))
@@ -203,6 +240,17 @@ class Request:
         answer = response.json()
         cache.put(url, answer)
         return answer
+
+    def is_kept(self, url, episode=False):
+        return (self.episode_cache if episode else self.cache).get(url) is not None
+
+    def _token(self, stale=None):
+        """The login's token: logged in for when there is none, or when the one there is is
+        stale, which requests from several threads may each find"""
+        with self._login_lock:
+            if self.auth_token is None or self.auth_token == stale:
+                self.auth_token = self.login()
+            return self.auth_token
 
     @staticmethod
     def make_web_request(url):
@@ -374,6 +422,7 @@ class TVDB:
         self.url = Url()
         login_url = self.url.login_url()
         self.request = Request(lambda: Auth(login_url, apikey, pin, **kwargs).get_token())
+        self.listed = Listed(LISTS_KEPT)
 
     def get_artwork_statuses(self) -> list:
         """Returns a list of artwork statuses"""
@@ -608,12 +657,38 @@ class TVDB:
 
     def get_episode_details_api(self, id, settings):
         try:
-            ep = dict(self.get_episode_extended(id, translations=True))
+            ep = dict(self._get_episode_with_next(id))
         except requests.HTTPError as e:
             logger.warning(f'No episode found with id={id}. [error: {e}]')
             return None
         ep["name"], ep["overview"] = get_texts(ep, get_language(settings))
         return ep
+
+    def _get_episode_with_next(self, id):
+        """An episode's extended record. One not kept is fetched together with the next ones
+        listed after it, up to FETCHERS in all, each on a connection of its own, for the calls
+        that ask for them next to find them kept."""
+        if self._episode_kept(id):
+            return self.get_episode_extended(id, translations=True)
+        ahead = [other for other in self.listed.after(id, FETCHERS - 1)
+                 if not self._episode_kept(other)]
+        if not ahead or xbmc.Monitor().abortRequested():
+            return self.get_episode_extended(id, translations=True)
+        with ThreadPoolExecutor(max_workers=len(ahead)) as pool:
+            for other in ahead:
+                pool.submit(self._fetch_episode_ahead, other)
+            # Returns once the others are fetched too
+            return self.get_episode_extended(id, translations=True)
+
+    def _episode_kept(self, id):
+        return self.request.is_kept(self.url.episode_url(id, True, True), episode=True)
+
+    def _fetch_episode_ahead(self, id):
+        try:
+            self.get_episode_extended(id, translations=True)
+        except (requests.HTTPError, RequestFailed) as exc:
+            # Left for its own call, which asks again
+            logger.debug(f'Episode {id} not fetched ahead: {exc}')
 
 
 def get_texts(record, language):

@@ -214,15 +214,18 @@ _MAX_ERROR_BODY = 65536
 # The time limit to connect, in seconds, shorter than a request's: a site can give addresses
 # that don't answer, each tried in turn for as long as this
 CONNECT_TIMEOUT = 5
+# The most connections kept open to a site, for requests sent together from several threads
+MAX_KEPT = 4
 
 
 class Session:
-    """The connections kept open, one to each site, rather than a new connection, and its TLS
+    """The connections kept open to each site, rather than a new connection, and its TLS
     handshake, for each request. Kodi runs the add-on's calls in an interpreter it keeps for them
-    (reuselanguageinvoker), so the one instance, SESSION, serves them all."""
+    (reuselanguageinvoker), so the one instance, SESSION, serves them all. Requests sent together
+    from several threads each have a connection of their own, up to MAX_KEPT of them kept."""
 
     def __init__(self):
-        self._connections = {}  # (scheme, host, port, verify) -> connection
+        self._connections = {}  # (scheme, host, port, verify) -> idle connections, newest last
         self._lock = threading.Lock()
         self._contexts = {}  # verify -> SSL context
         self._proxies = None
@@ -283,33 +286,35 @@ class Session:
     def close(self):
         """Closes every connection kept open"""
         with self._lock:
-            kept_now = list(self._connections.values())
+            kept_now = [conn for idle in self._connections.values() for conn in idle]
             self._connections.clear()
         for conn in kept_now:
             conn.close()
 
     def _kept_connection(self, key, timeout):
-        """The connection kept open to a site, unless the server has closed it meanwhile"""
-        with self._lock:
-            conn = self._connections.pop(key, None)
-        if conn is None:
-            return None
-        # Readable while no answer is awaited: the server has closed it
-        try:
-            closed = conn.sock is None or bool(select.select([conn.sock], [], [], 0)[0])
-        except (OSError, ValueError):
-            closed = True
-        if closed:
+        """A connection kept open to a site, the last used, unless the server has closed them"""
+        while True:
+            with self._lock:
+                idle = self._connections.get(key)
+                conn = idle.pop() if idle else None
+            if conn is None:
+                return None
+            # Readable while no answer is awaited: the server has closed it
+            try:
+                closed = conn.sock is None or bool(select.select([conn.sock], [], [], 0)[0])
+            except (OSError, ValueError):
+                closed = True
+            if not closed:
+                conn.timeout = timeout
+                conn.sock.settimeout(timeout)
+                return conn
             conn.close()
-            return None
-        conn.timeout = timeout
-        conn.sock.settimeout(timeout)
-        return conn
 
     def _keep(self, key, conn):
         with self._lock:
-            other = self._connections.pop(key, None)
-            self._connections[key] = conn
+            idle = self._connections.setdefault(key, [])
+            idle.append(conn)
+            other = idle.pop(0) if len(idle) > MAX_KEPT else None
         if other is not None:
             other.close()
 

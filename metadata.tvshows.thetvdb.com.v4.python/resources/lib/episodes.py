@@ -47,6 +47,9 @@ def get_series_episodes(show_ids, settings, handle):
     if not episodes:
         return  # an empty list: the show has none
 
+    # Kodi asks next for the details of the episodes it has files of, in this order: an episode
+    # not kept is fetched together with the ones listed after it
+    client.listed.put(show_id, [ep['id'] for ep in episodes])
     for ep in episodes:
         liz = xbmcgui.ListItem(ep['name'], offscreen=True)
         details = {

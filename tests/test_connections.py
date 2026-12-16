@@ -30,9 +30,22 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def answer(self, method):
         server = self.server
+        with server.lock:
+            server.paths.append(self.path)
+            server.at_once += 1
+            server.most_at_once = max(server.most_at_once, server.at_once)
+        try:
+            self.answer_now(method)
+        finally:
+            with server.lock:
+                server.at_once -= 1
+
+    def answer_now(self, method):
+        server = self.server
         length = int(self.headers.get('Content-Length') or 0)
         body = json.loads(self.rfile.read(length)) if length else None
         path = self.path
+        time.sleep(server.delay)
         if any(part in path for part in server.stall):
             time.sleep(server.stall_for)
             self.close_connection = True
@@ -83,6 +96,10 @@ class Server(http.server.ThreadingHTTPServer):
         super().__init__(('127.0.0.1', 0), Handler)
         self.api = api
         self.connections = 0
+        self.paths = []  # the requests' paths
+        self.lock = threading.Lock()
+        self.at_once = self.most_at_once = 0  # requests being answered
+        self.delay = 0  # before each answer, in seconds
         self.stall, self.reset, self.bad_gzip = [], [], []
         self.stall_for = 2
         self.stall_error_body = False
@@ -116,7 +133,9 @@ class TestConnections(AddonTest):
                          'Show One')
         self.assertEqual(len(self.listed(self.call('getepisodelist',
                                                    url=json.dumps({'tvdb': '100'})))), 5)
-        for episode in ('10002', '10003'):
+        # The last listed, then the one before it: nothing listed after them is left to fetch
+        # with them, so each is a request on its own
+        for episode in ('10005', '10004'):
             self.resolved(self.call('getepisodedetails', url=episode))
 
     def test_one_connection_for_the_calls(self):
@@ -128,6 +147,24 @@ class TestConnections(AddonTest):
         self.server.gzip = True
         self.scan()
         self.assertEqual(self.server.connections, 1)
+
+    def test_episodes_fetched_together(self):
+        # The next ones listed with the one asked for, each on a connection of its own, kept
+        self.listed(self.call('find', title='Show One'))
+        self.listed(self.call('getepisodelist', url=json.dumps({'tvdb': '100'})))
+        self.server.delay = 0.2
+        asked = len(self.server.paths)
+        self.resolved(self.call('getepisodedetails', url='10001'))
+        self.assertEqual(len(self.server.paths) - asked, 4)
+        self.assertEqual(self.server.most_at_once, 4)
+        self.assertEqual(self.server.connections, 4)
+        for episode in ('10002', '10003', '10004'):
+            self.resolved(self.call('getepisodedetails', url=episode))
+        self.assertEqual(len(self.server.paths) - asked, 4)
+        self.resolved(self.call('getepisodedetails', url='10005'))
+        self.assertEqual(len(self.server.paths) - asked, 5)
+        self.assertEqual(self.server.connections, 4)
+        self.assertEqual(self.kodi.waits, [])
 
     def test_a_body_cut_short_tried_again(self):
         self.server.bad_gzip = ['/series/100/extended']
