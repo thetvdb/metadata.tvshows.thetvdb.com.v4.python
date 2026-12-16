@@ -117,7 +117,7 @@ def _run_action(params, action, settings, title, year, handle):
         logger.debug("about to call get series episodes")
         get_series_episodes(
             urllib.parse.unquote_plus(params["url"]), settings, handle,
-            _seasons_wanted(params))
+            _seasons_wanted(params), params.get('complete') == '1')
     elif action == 'getepisodedetails' and params.get('url'):
         logger.debug("about to call get episode details")
         get_episode_details(

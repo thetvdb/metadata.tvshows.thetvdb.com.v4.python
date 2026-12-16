@@ -102,6 +102,7 @@ class Server(http.server.ThreadingHTTPServer):
         self.delay = 0  # before each answer, in seconds
         self.stall, self.reset, self.bad_gzip = [], [], []
         self.stall_for = 2
+        self.delay = 0
         self.stall_error_body = False
         self.gzip = False
         self.close_each = False
@@ -222,6 +223,27 @@ class TestConnections(AddonTest):
         self.assertEqual(self.kodi.waits, [])
         self.server.stall_error_body = False
         self.resolved(self.call('getdetails', url='100'))
+
+    def test_episodes_listed_with_their_details(self):
+        # complete=1: each episode a request, once, four at a time, on as many connections, kept
+        self.listed(self.call('find', title='Show One'))
+        self.server.delay = 0.2
+        asked = len(self.server.paths)
+        items = self.listed(self.call('getepisodelist', url=json.dumps({'tvdb': '100'}),
+                                      complete='1'))
+        self.assertTrue(all(item.properties.get('video.complete') for _, item in items))
+        # The list's page, then the 5 episodes, none fetched ahead as well
+        self.assertEqual(len(self.server.paths) - asked, 6)
+        self.assertEqual(self.server.most_at_once, 4)
+        self.assertEqual(self.server.connections, 4)
+        # The next list's episodes, asked for again, on the connections kept
+        from resources.lib import tvdb
+        tvdb.Client._instance.request.episode_cache = tvdb.Answers(tvdb.EPISODE_CACHE_SIZE)
+        asked = len(self.server.paths)
+        self.listed(self.call('getepisodelist', url=json.dumps({'tvdb': '100'}),
+                              complete='1', seasons='1'))
+        self.assertEqual(len(self.server.paths) - asked, 3)
+        self.assertEqual(self.server.connections, 4)
 
     def test_a_proxy(self):
         sent = []

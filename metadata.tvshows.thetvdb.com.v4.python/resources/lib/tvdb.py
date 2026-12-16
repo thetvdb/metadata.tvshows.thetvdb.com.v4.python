@@ -655,9 +655,11 @@ class TVDB:
                 f'No episodes returned for show {id}, season type "{season_type_name}"')
         return result
 
-    def get_episode_details_api(self, id, settings):
+    def get_episode_details_api(self, id, settings, with_next=True):
+        """An episode's details, fetched with the next ones listed unless with_next is False"""
         try:
-            ep = dict(self._get_episode_with_next(id))
+            ep = dict(self._get_episode_with_next(id) if with_next else
+                      self.get_episode_extended(id, translations=True))
         except requests.HTTPError as e:
             logger.warning(f'No episode found with id={id}. [error: {e}]')
             return None
@@ -689,6 +691,22 @@ class TVDB:
         except (requests.HTTPError, RequestFailed) as exc:
             # Left for its own call, which asks again
             logger.debug(f'Episode {id} not fetched ahead: {exc}')
+
+    def get_episodes_details_api(self, ids, settings):
+        """Several episodes' details, as get_episode_details_api gives each, fetched FETCHERS at a
+        time, each on its own: {id: details}. An episode whose details can't be had, or not
+        before Kodi stops, is left out, and logged."""
+        def fetch(id):
+            if xbmc.Monitor().abortRequested():
+                return id, None
+            try:
+                return id, self.get_episode_details_api(id, settings, with_next=False)
+            except RequestFailed as exc:
+                logger.info(f'Episode {id} listed without its details: {exc}')
+                return id, None
+
+        with ThreadPoolExecutor(max_workers=FETCHERS) as pool:
+            return {id: ep for id, ep in pool.map(fetch, ids) if ep}
 
 
 def get_texts(record, language):
