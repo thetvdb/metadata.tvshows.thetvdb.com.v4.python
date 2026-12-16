@@ -1,5 +1,9 @@
 import enum
+import time
 import urllib.parse
+from email.utils import parsedate_to_datetime
+
+import xbmc
 
 from resources.lib import simple_requests as requests
 from resources.lib.constants import LANGUAGES_MAP
@@ -9,6 +13,66 @@ apikey = "%apikey%"
 apikey_with_pin = "%apikey_with_pin%"
 
 USER_AGENT = 'TheTVDB v.4 TV Scraper for Kodi'
+BASE_URL = "https://api4.thetvdb.com/v4"
+# A request's time limit, in seconds: Kodi waits on a scraper call without one
+TIMEOUT = 15
+_RETRY_PAUSE = 1
+_MAX_RETRY_AFTER = 10
+
+
+class RequestFailed(Exception):
+    """A request that still failed after its retry. Unlike a 404, it doesn't tell that what was
+    asked for isn't there."""
+
+
+def send(label, request, parse_json=True):
+    """The response to a request, made by calling request(), sent again once after a failure
+    that may pass: no answer, a 5xx, a 429 (after the pause its Retry-After asks, within limits)
+    or, for JSON, an answer that isn't. Any other status is the answer, a 404 or 401 among them.
+
+    Raises RequestFailed when the request still fails.
+    """
+    for attempt in (1, 2):
+        pause = _RETRY_PAUSE
+        try:
+            response = request()
+        except requests.ConnectionError as exc:
+            reason = exc.message
+        else:
+            status = response.status_code
+            if status == 429:
+                reason = 'HTTP 429'
+                pause = _retry_after(response.headers)
+            elif status >= 500:
+                reason = f'HTTP {status}'
+            elif not (parse_json and response.ok):
+                return response
+            else:
+                try:
+                    response.json()
+                    return response
+                except ValueError:
+                    reason = 'the answer is not JSON'
+        if attempt == 1:
+            logger.info(f'{label} failed, trying again: {reason}')
+            if not xbmc.Monitor().waitForAbort(pause):
+                continue
+        logger.error(f'{label} failed: {reason}')
+        raise RequestFailed(f'{label} failed: {reason}')
+
+
+def _retry_after(headers):
+    """Seconds a 429 asks to wait, between the usual pause and the cap. Retry-After is a number
+    of seconds or an HTTP date (RFC 9110, 10.2.3)."""
+    value = headers.get('Retry-After') if headers else None
+    try:
+        seconds = float(value)
+    except (TypeError, ValueError):
+        try:
+            seconds = parsedate_to_datetime(value).timestamp() - time.time()
+        except (TypeError, ValueError, OverflowError, OSError):
+            return _RETRY_PAUSE
+    return min(_MAX_RETRY_AFTER, max(_RETRY_PAUSE, seconds))
 
 
 class ArtworkType(enum.IntEnum):
@@ -46,9 +110,11 @@ class Auth:
             'User-Agent': USER_AGENT,
             'Accept': 'application/json',
         }
-        response = requests.post(url, headers=headers, json=loginInfo)
+        response = send('Login', lambda: requests.post(
+            url, headers=headers, json=loginInfo, timeout=TIMEOUT))
         if not response.ok:
-            response.raise_for_status()
+            logger.error(f'Login failed: HTTP {response.status_code}')
+            raise RequestFailed(f'Login failed: HTTP {response.status_code}')
         self.token = response.json()['data']['token']
 
     def get_token(self):
@@ -56,8 +122,10 @@ class Auth:
 
 
 class Request:
-    def __init__(self, auth_token):
-        self.auth_token = auth_token
+    def __init__(self, login):
+        # Logs in and gives the token, when first needed and when it has expired
+        self.login = login
+        self.auth_token = None
         self.cache = {}
 
     def make_api_request(self, url):
@@ -69,18 +137,32 @@ class Request:
         return answer['data'], bool((answer.get('links') or {}).get('next'))
 
     def _get_json(self, url):
+        """The API's answer. Raises HTTPError for a 404, what was asked for not being there, and
+        RequestFailed for a request that failed."""
         logger.debug(f"about to make request to url {url}")
         answer = self.cache.get(url, None)
         if answer:
             return answer
-        headers = {
-            'User-Agent': USER_AGENT,
-            'Accept': 'application/json',
-            'Authorization': f'Bearer {self.auth_token}'
-        }
-        response = requests.get(url, headers=headers)
-        if not response.ok:
+        for expired in (False, True):
+            if self.auth_token is None or expired:
+                self.auth_token = self.login()
+            headers = {
+                'User-Agent': USER_AGENT,
+                'Accept': 'application/json',
+                'Authorization': f'Bearer {self.auth_token}'
+            }
+            response = send(f'Request {url}', lambda: requests.get(
+                url, headers=headers, timeout=TIMEOUT))
+            if response.status_code != 401 or expired:
+                break
+            # A token lasts a month, and Kodi can keep the interpreter longer: log in again,
+            # once
+            logger.info('The login has expired, logging in again')
+        if response.status_code == 404:
             response.raise_for_status()
+        if not response.ok:
+            logger.error(f'Request {url} failed: HTTP {response.status_code}')
+            raise RequestFailed(f'Request {url} failed: HTTP {response.status_code}')
         answer = response.json()
         self.cache[url] = answer
         return answer
@@ -92,7 +174,8 @@ class Request:
             'User-Agent': USER_AGENT,
             'Accept': 'text/html',
         }
-        response = requests.get(url, headers=headers)
+        response = send(f'Request {url}', lambda: requests.get(
+            url, headers=headers, timeout=TIMEOUT), parse_json=False)
         if not response.ok:
             response.raise_for_status()
         return response.text
@@ -100,7 +183,7 @@ class Request:
 
 class Url:
     def __init__(self):
-        self.base_url = "https://api4.thetvdb.com/v4"
+        self.base_url = BASE_URL
 
     def login_url(self):
         return "{}/login".format(self.base_url)
@@ -248,9 +331,7 @@ class TVDB:
     def __init__(self, apikey: str, pin="", **kwargs):
         self.url = Url()
         login_url = self.url.login_url()
-        self.auth = Auth(login_url, apikey, pin, **kwargs)
-        auth_token = self.auth.get_token()
-        self.request = Request(auth_token)
+        self.request = Request(lambda: Auth(login_url, apikey, pin, **kwargs).get_token())
 
     def get_artwork_statuses(self) -> list:
         """Returns a list of artwork statuses"""

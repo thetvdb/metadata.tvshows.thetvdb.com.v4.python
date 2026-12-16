@@ -297,6 +297,7 @@ class TVDB:
         self.logins = []  # the login bodies
         self.tokens = set()
         self.faults = []
+        self.timeouts = []  # each request's time limit
         self.base = 'https://api4.thetvdb.com/v4'
 
     def paths(self, method='GET'):
@@ -307,18 +308,20 @@ class TVDB:
         return [path for m, path, _ in self.requests if not path.endswith('/login')]
 
     # simple_requests.get and .post, stood in for
-    def get(self, url, params=None, headers=None, **kwargs):
-        return self._request('GET', url, headers or {}, None)
+    def get(self, url, params=None, headers=None, timeout=None, **kwargs):
+        return self._request('GET', url, headers or {}, None, timeout)
 
-    def post(self, url, params=None, data=None, headers=None, json=None, **kwargs):
+    def post(self, url, params=None, data=None, headers=None, json=None, timeout=None,
+             **kwargs):
         return self._request('POST' if json is not None or data is not None else 'GET', url,
-                             headers or {}, json)
+                             headers or {}, json, timeout)
 
-    def _request(self, method, url, headers, body):
+    def _request(self, method, url, headers, body, timeout):
         from resources.lib import simple_requests
         parts = urlsplit(url)
         self.requests.append((method, parts.path + ('?' + parts.query if parts.query else ''),
                               dict(headers)))
+        self.timeouts.append(timeout)
         status, reply_headers, payload = self._fault(url)
         if status == 'reset':
             raise simple_requests.ConnectionError('Connection reset by peer', url)
@@ -331,16 +334,19 @@ class TVDB:
         for key, value in (reply_headers or {}).items():
             message[key] = value
         response.headers = message
-        response.content = json.dumps(payload).encode('utf-8')
+        response.content = payload if isinstance(payload, bytes) else \
+            json.dumps(payload).encode('utf-8')
         return response
 
     def _fault(self, url):
+        """An outcome is a status, 'reset', (status, headers) or (status, headers, raw body)"""
         for part, outcomes in self.faults:
             if part in url and outcomes:
                 outcome = outcomes.pop(0)
+                failure = {'status': 'failure', 'message': 'fault', 'data': None}
                 if isinstance(outcome, tuple):
-                    return outcome[0], outcome[1], {'status': 'failure', 'data': None}
-                return outcome, {}, {'status': 'failure', 'message': 'fault', 'data': None}
+                    return outcome[0], outcome[1], outcome[2] if len(outcome) > 2 else failure
+                return outcome, {}, failure
         return None, None, None
 
     def answer(self, method, url, headers, body):

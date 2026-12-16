@@ -44,9 +44,7 @@ def get_series_episodes(show_ids, settings, handle):
     episodes = client.get_series_episodes_api(show_id, settings)
 
     if not episodes:
-        xbmcplugin.setResolvedUrl(
-            handle, False, xbmcgui.ListItem(offscreen=True))
-        return
+        return  # an empty list: the show has none
 
     for ep in episodes:
         liz = xbmcgui.ListItem(ep['name'], offscreen=True)
