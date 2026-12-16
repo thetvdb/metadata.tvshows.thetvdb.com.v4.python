@@ -2,7 +2,7 @@
 import json
 import unittest
 
-from kodi_stubs import ART, AddonTest
+from kodi_stubs import ART, AddonTest, actor
 
 
 class TestSearch(AddonTest):
@@ -33,17 +33,17 @@ class TestDetails(AddonTest):
         self.assertEqual(info['plot'], 'Plot of show one.')
         self.assertEqual(info['premiered'], '2001-02-03')
         self.assertEqual(info['year'], 2001)
-        self.assertEqual(info['studio'], 'Network N')
+        self.assertEqual(info['studio'], ['Network N'])
         self.assertEqual(info['genre'], ['Drama', 'Comedy'])
-        self.assertEqual(info['country'], 'gbr')
+        self.assertEqual(info['country'], ['gbr'])
         self.assertEqual(info['status'], 'Ended')
         self.assertEqual(json.loads(info['episodeguide']),
                          {'tvdb': '100', 'imdb': 'tt0000100', 'tmdb': '1000'})
-        self.assertEqual(item.unique_ids, {'tvdb': 100, 'imdb': 'tt0000100', 'tmdb': '1000'})
+        self.assertEqual(item.unique_ids, {'tvdb': '100', 'imdb': 'tt0000100', 'tmdb': '1000'})
         self.assertEqual(item.default_id, 'tvdb')
         self.assertEqual(item.cast, [
-            {'name': 'Actor A', 'role': 'Role A', 'thumbnail': ART + '/banners/actors/a.jpg'},
-            {'name': 'Actor B', 'role': 'Role B', 'thumbnail': ART + '/banners/person/b.jpg'}])
+            actor('Actor A', 'Role A', thumbnail=ART + '/banners/actors/a.jpg'),
+            actor('Actor B', 'Role B', thumbnail=ART + '/banners/person/b.jpg')])
 
     def test_art(self):
         item = self.resolved(self.call('getdetails', url='100'))
@@ -105,8 +105,8 @@ class TestEpisodes(AddonTest):
         self.assertEqual(info['writer'], ['Writer W'])
         self.assertEqual(info['director'], ['Director D'])
         self.assertEqual(info['tag'], ['Tag T'])
-        self.assertEqual(item.cast, [{'name': 'Guest G', 'thumbnail': ART + '/banners/g.jpg'}])
-        self.assertEqual(item.unique_ids['tvdb'], 10002)
+        self.assertEqual(item.cast, [actor('Guest G', thumbnail=ART + '/banners/g.jpg')])
+        self.assertEqual(item.unique_ids['tvdb'], '10002')
         self.assertEqual(item.unique_ids['imdb'], 'tt0010002')
         self.assertIn('/banners/episodes/10002.jpg', [url for url, _, _ in item.art])
 

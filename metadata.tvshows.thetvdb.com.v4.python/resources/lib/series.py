@@ -6,6 +6,7 @@ import json
 
 from . import tvdb
 from .artwork import add_artworks, find_show_id
+from .infotag import set_cast, set_details, set_unique_ids
 from .tvdb import get_language
 from .utils import logger
 
@@ -115,10 +116,10 @@ def get_series_details(id, settings, handle, unique_ids=None):
         details['status'] = status['name']
     liz = xbmcgui.ListItem(name, offscreen=True)
     logger.debug(f"series details: {pformat(details)}")
-    liz.setInfo('video', details)
-    liz = set_cast(liz, show)
+    set_details(liz, details)
+    liz = set_cast_of_show(liz, show)
     unique_ids = get_unique_ids(show)
-    liz.setUniqueIDs(unique_ids, 'tvdb')
+    set_unique_ids(liz, unique_ids, 'tvdb')
     language = tvdb.get_language(settings)
     max_season_images = int(settings.get("max_season_images"))
     add_artworks(show, liz, language, max_season_images)
@@ -128,7 +129,7 @@ def get_series_details(id, settings, handle, unique_ids=None):
         listitem=liz)
 
 
-def set_cast(liz, show):
+def set_cast_of_show(liz, show):
     cast = []
     characters = show.get('characters') or ()
     for char in characters:
@@ -143,7 +144,7 @@ def set_cast(liz, show):
                     thumbnail = ARTWORK_URL_PREFIX + thumbnail
                 data['thumbnail'] = thumbnail
             cast.append(data)
-    liz.setCast(cast)
+    set_cast(liz, cast)
     return liz
 
 

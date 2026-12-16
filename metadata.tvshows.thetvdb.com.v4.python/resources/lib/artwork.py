@@ -1,6 +1,7 @@
 import xbmcgui
 import xbmcplugin
 
+from .infotag import add_artwork, set_fanart
 from .tvdb import Client, get_artworks_from_show, get_language
 from .utils import logger
 from collections import defaultdict
@@ -16,7 +17,7 @@ def add_artworks(show, liz, language, max_season_images_number):
 
     for art_type, images in artworks.items():
         for image in images[:MAX_IMAGES_NUMBER]:
-            liz.addAvailableArtwork(image['image'], art_type)
+            add_artwork(liz, image['image'], art_type)
 
     season_posters_dict = defaultdict(list)
     for image, season_number in season_posters:
@@ -24,13 +25,13 @@ def add_artworks(show, liz, language, max_season_images_number):
 
     for season_number, images in season_posters_dict.items():
         for image in images[:max_season_images_number]:
-            liz.addAvailableArtwork(image, 'poster', season=season_number)
+            add_artwork(liz, image, 'poster', season=season_number)
 
     fanart_items = []
     for fanart in fanarts[:MAX_IMAGES_NUMBER]:
         fanart_items.append(
             {'image': fanart["image"], 'preview': fanart["thumbnail"]})
-    liz.setAvailableFanart(fanart_items)
+    set_fanart(liz, fanart_items)
 
 
 # The sites whose ids can lead to TheTVDB's: Kodi's unique id type -> TheTVDB's source name

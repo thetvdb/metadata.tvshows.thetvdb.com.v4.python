@@ -24,12 +24,80 @@ KODI_MODULES = ('xbmc', 'xbmcgui', 'xbmcplugin', 'xbmcaddon')
 ART = 'https://artworks.thetvdb.com'
 
 
+# setInfo()'s keys the add-on uses, by how Kodi stores each (ListItem::setInfo, Kodi 22)
+TEXT_KEYS = {'title', 'tvshowtitle', 'plot', 'plotoutline', 'episodeguide', 'mediatype',
+             'premiered', 'aired', 'status', 'mpaa'}
+NUMBER_KEYS = {'year', 'season', 'episode', 'duration', 'sortseason', 'sortepisode'}
+LIST_KEYS = {'studio', 'genre', 'country', 'director', 'writer', 'tag'}
+SETTERS = {'setTitle': 'title', 'setTvShowTitle': 'tvshowtitle', 'setPlot': 'plot',
+           'setPlotOutline': 'plotoutline', 'setEpisodeGuide': 'episodeguide',
+           'setMediaType': 'mediatype', 'setPremiered': 'premiered', 'setFirstAired': 'aired',
+           'setTvShowStatus': 'status', 'setMpaa': 'mpaa', 'setYear': 'year',
+           'setSeason': 'season', 'setEpisode': 'episode', 'setDuration': 'duration',
+           'setSortSeason': 'sortseason', 'setSortEpisode': 'sortepisode',
+           'setStudios': 'studio', 'setGenres': 'genre', 'setCountries': 'country',
+           'setDirectors': 'director', 'setWriters': 'writer', 'setTags': 'tag'}
+
+
+def stored(key, value):
+    """A setInfo() value as Kodi stores it: a text, None as empty; a number, as strtol() reads
+    it; a list, of texts, a text split at the default videoItemSeparator " / " """
+    if key in NUMBER_KEYS:
+        return int(str(value)) if value not in (None, '') else 0
+    if key in LIST_KEYS:
+        if isinstance(value, (list, tuple)):
+            return ['' if item is None else str(item) for item in value]
+        return str(value).split(' / ') if value else []
+    return '' if value is None else str(value)
+
+
+def actor(name='', role='', order=-1, thumbnail=''):
+    return {'name': name, 'role': role, 'order': order, 'thumbnail': thumbnail}
+
+
+class Actor:
+    """xbmc.Actor (Kodi 20 and later)"""
+
+    def __init__(self, name='', role='', order=-1, thumbnail=''):
+        self.stored = actor(name, role, order, thumbnail)
+
+
+class VideoInfoTag:
+    """A list item's InfoTagVideo. Its setters store what ListItem's deprecated ones do. Kodi 19's
+    has none of them, Kodi 20's and 21's no setAvailableFanart()."""
+
+    def __init__(self, item):
+        self._item = item
+
+    def __getattr__(self, name):
+        kodi = self._item.kodi
+        if name in SETTERS and kodi.version >= 20:
+            key = SETTERS[name]
+            return lambda value: self._item.info.__setitem__(key, stored(key, value))
+        if name == 'setCast' and kodi.version >= 20:
+            return lambda actors: setattr(self._item, 'cast', [a.stored for a in actors])
+        if name == 'setUniqueIDs' and kodi.version >= 20:
+            def set_unique_ids(values, defaultuniqueid=''):
+                assert all(isinstance(v, str) for v in values.values()), values  # no coercion
+                self._item.unique_ids, self._item.default_id = dict(values), defaultuniqueid
+            return set_unique_ids
+        if name == 'addAvailableArtwork' and kodi.version >= 20:
+            return lambda url, arttype='', preview='', referrer='', cache='', post=False, \
+                isgz=False, season=-1: self._item.art.append((url, arttype, season))
+        if name == 'setAvailableFanart' and kodi.version >= 22:
+            return lambda images: setattr(self._item, 'fanart', list(images))
+        raise AttributeError(name)
+
+
 class ListItem:
-    """What the add-on set on a list item"""
+    """What the add-on set on a list item, as Kodi stores it. Kodi's deprecated setters log
+    their warning, as Kodi 22 does (setAvailableFanart's since Kodi 22, the others since 20)."""
+    kodi = None  # set by Kodi.modules()
 
     def __init__(self, label='', label2='', path='', offscreen=False):
         self.label = label
         self.info = {}
+        self.date = None
         self.cast = None
         self.unique_ids = None
         self.default_id = None
@@ -37,21 +105,43 @@ class ListItem:
         self.fanart = None
         self.properties = {}
 
+    def _deprecated(self, name, since=20):
+        if self.kodi.version >= since:
+            self.kodi.logs.append((2, 'ListItem.{}() is deprecated'.format(name)))
+
+    def getVideoInfoTag(self):
+        return VideoInfoTag(self)
+
+    def setDateTime(self, date_time):
+        self.date = date_time
+
     def setInfo(self, type, infoLabels):
-        self.info.update(infoLabels)
+        if any(key != 'date' for key in infoLabels):
+            self._deprecated('setInfo')
+        for key, value in infoLabels.items():
+            if key == 'date':
+                self.date = value
+            else:
+                assert key in TEXT_KEYS | NUMBER_KEYS | LIST_KEYS, key
+                self.info[key] = stored(key, value)
 
     def setCast(self, actors):
-        self.cast = list(actors)
+        self._deprecated('setCast')
+        self.cast = [actor(a.get('name', ''), a.get('role', ''), int(a.get('order', -1)),
+                           a.get('thumbnail', '')) for a in actors]
 
     def setUniqueIDs(self, values, defaultrating=''):
-        self.unique_ids = dict(values)
+        self._deprecated('setUniqueIDs')
+        self.unique_ids = {kind: str(value) for kind, value in values.items()}
         self.default_id = defaultrating
 
     def addAvailableArtwork(self, url, art_type='', preview='', referrer='', cache='',
                             post=False, isgz=False, season=-1):
+        self._deprecated('addAvailableArtwork')
         self.art.append((url, art_type, season))
 
     def setAvailableFanart(self, images):
+        self._deprecated('setAvailableFanart', since=22)
         self.fanart = list(images)
 
     def setProperty(self, key, value):
@@ -60,11 +150,17 @@ class ListItem:
     def getLabel(self):
         return self.label
 
+    def stored_as(self):
+        """All the item has, for comparing items"""
+        return (self.label, self.info, self.date, self.cast, self.unique_ids, self.default_id,
+                self.art, self.fanart, self.properties)
+
 
 class Kodi:
     """Kodi's modules, stood in for, and what the add-on did with them"""
 
-    def __init__(self):
+    def __init__(self, version=22):
+        self.version = version  # Kodi's major version, for its python API
         self.logs = []  # (level, message)
         self.results = []  # ('dir', succeeded, [(url, item)]), ('resolved', succeeded, item)
         self.items = {}
@@ -84,6 +180,8 @@ class Kodi:
         xbmc.LOGDEBUG, xbmc.LOGINFO, xbmc.LOGWARNING, xbmc.LOGERROR = 0, 1, 2, 3
         xbmc.log = lambda msg, level=0: kodi.logs.append((level, msg))
         xbmc.getInfoLabel = lambda label: 'test'
+        if self.version >= 20:
+            xbmc.Actor = Actor
 
         def wait_for_abort(timeout=0):
             kodi.waits.append(timeout)  # not waited
@@ -92,7 +190,7 @@ class Kodi:
         xbmc.Monitor = lambda: types.SimpleNamespace(waitForAbort=wait_for_abort,
                                                      abortRequested=lambda: kodi.abort)
         xbmcgui = types.ModuleType('xbmcgui')
-        xbmcgui.ListItem = ListItem
+        xbmcgui.ListItem = type('ListItem', (ListItem,), {'kodi': kodi})
         xbmcplugin = types.ModuleType('xbmcplugin')
 
         def end_of_directory(handle, succeeded=True, updateListing=False, cacheToDisc=True):
@@ -434,12 +532,14 @@ class TVDB:
 class AddonTest(unittest.TestCase):
     """Runs the add-on's calls as Kodi makes them, against the stand-in API"""
 
+    kodi_version = 22
+
     def setUp(self):
         self.saved_modules = {name: sys.modules.get(name) for name in KODI_MODULES}
         self.saved_path = list(sys.path)
         self.saved_argv = list(sys.argv)
         self._forget_addon()
-        self.kodi = Kodi()
+        self.kodi = Kodi(self.kodi_version)
         self.api = TVDB()
         sys.modules.update(self.kodi.modules())
         sys.path.insert(0, ADDON_DIR)

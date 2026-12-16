@@ -4,6 +4,7 @@ from collections import namedtuple
 import xbmcgui
 import xbmcplugin
 
+from .infotag import set_unique_ids
 from .simple_requests import HTTPError
 from .tvdb import Request
 from .utils import logger
@@ -42,7 +43,7 @@ def get_show_id_from_nfo(nfo, settings, plugin_handle):
     if parse_result is not None:
         if parse_result.provider in ('tvdb', 'thetvdb'):
             list_item = xbmcgui.ListItem(offscreen=True)
-            list_item.setUniqueIDs({'tvdb': parse_result.show_id}, 'tvdb')
+            set_unique_ids(list_item, {'tvdb': parse_result.show_id}, 'tvdb')
             xbmcplugin.addDirectoryItem(
                 handle=plugin_handle,
                 url=parse_result.show_id,
