@@ -87,6 +87,14 @@ class TestEpisodes(AddonTest):
         self.assertEqual(len(items), 600)
         self.assertEqual(len(set(url for url, _ in items)), 600)
 
+    def test_episode_list_pages_asked_for(self):
+        # The last page says it is: no request for a page after it
+        self.listed(self.call('getepisodelist', url=json.dumps({'tvdb': '100'})))
+        self.listed(self.call('getepisodelist', url=json.dumps({'tvdb': '300'})))
+        self.assertEqual([p for p in self.api.api_requests() if '/episodes/' in p], [
+            '/v4/series/100/episodes/default?page=0', '/v4/series/300/episodes/default?page=0',
+            '/v4/series/300/episodes/default?page=1'])
+
     def test_episode_details(self):
         item = self.resolved(self.call('getepisodedetails', url='10002'))
         info = item.info

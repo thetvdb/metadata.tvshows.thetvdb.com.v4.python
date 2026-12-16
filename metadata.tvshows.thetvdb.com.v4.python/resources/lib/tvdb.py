@@ -61,11 +61,18 @@ class Request:
         self.cache = {}
 
     def make_api_request(self, url):
+        return self._get_json(url)['data']
+
+    def make_paged_request(self, url):
+        """A page of a list: its data, and whether there is a next page"""
+        answer = self._get_json(url)
+        return answer['data'], bool((answer.get('links') or {}).get('next'))
+
+    def _get_json(self, url):
         logger.debug(f"about to make request to url {url}")
-        logger.debug(url)
-        data = self.cache.get(url, None)
-        if data:
-            return data
+        answer = self.cache.get(url, None)
+        if answer:
+            return answer
         headers = {
             'User-Agent': USER_AGENT,
             'Accept': 'application/json',
@@ -74,9 +81,9 @@ class Request:
         response = requests.get(url, headers=headers)
         if not response.ok:
             response.raise_for_status()
-        data = response.json()['data']
-        self.cache[url] = data
-        return data
+        answer = response.json()
+        self.cache[url] = answer
+        return answer
 
     @staticmethod
     def make_web_request(url):
@@ -430,11 +437,13 @@ class TVDB:
         episodes = []
         while True:
             url = self.url.series_season_episodes_url(id, season_type, page)
-            res = self.request.make_api_request(url).get("episodes", [])
-            page += 1
-            if not res:
-                break
+            data, more = self.request.make_paged_request(url)
+            res = (data or {}).get("episodes") or []
             episodes.extend(res)
+            # The last page says so: no request for an empty page after it
+            if not (more and res):
+                break
+            page += 1
         return episodes
 
     def get_series_details_api(self, id, settings=None) -> dict:
