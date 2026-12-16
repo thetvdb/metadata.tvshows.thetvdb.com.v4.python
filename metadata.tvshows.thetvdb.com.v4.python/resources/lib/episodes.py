@@ -14,7 +14,7 @@ from .series import get_unique_ids, ARTWORK_URL_PREFIX
 
 
 def get_series_episodes(show_ids, settings, handle):
-    logger.debug(f'Find episodes of tvshow with id {id}')
+    logger.debug(f'Find episodes of tvshow with id {show_ids}')
     try:
         all_ids = json.loads(show_ids)
         show_id = all_ids.get('tvdb')
@@ -132,7 +132,7 @@ def get_episode_cast(ep):
             if char['peopleType'] == 'Writer':
                 cast['writers'].append(char['personName'])
             elif char['peopleType'] == 'Director':
-                cast['writers'].append(char['personName'])
+                cast['directors'].append(char['personName'])
             elif char['peopleType'] == 'Guest Star':
                 person_info = {'name': char.get('personName') or ''}
                 thumbnail = char.get('image') or char.get('personImgURL') or ''
