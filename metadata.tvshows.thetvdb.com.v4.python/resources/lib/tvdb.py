@@ -1,3 +1,4 @@
+import collections
 import enum
 import time
 import urllib.parse
@@ -18,6 +19,39 @@ BASE_URL = "https://api4.thetvdb.com/v4"
 TIMEOUT = 15
 _RETRY_PAUSE = 1
 _MAX_RETRY_AFTER = 10
+# How long, in seconds, and how many of the API's answers are kept. Kodi keeps the add-on's
+# interpreter between calls (reuselanguageinvoker), so they were kept as long as Kodi ran: a
+# refresh got what was fetched hours before, and a scan held every show and episode in memory.
+CACHE_AGE = 15 * 60
+CACHE_SIZE = 32  # shows' records, episode lists' pages and searches
+EPISODE_CACHE_SIZE = 16  # episodes' records, asked for once a scan, apart so as not to push
+#                          the shows out
+_now = time.monotonic
+
+
+class Answers:
+    """The API's last answers, each for CACHE_AGE after it came, the oldest dropped first when
+    there are more than its size"""
+
+    def __init__(self, size):
+        self.size = size
+        self._answers = collections.OrderedDict()  # url -> (when it came, answer)
+
+    def get(self, url):
+        kept = self._answers.get(url)
+        if kept is None:
+            return None
+        if _now() - kept[0] > CACHE_AGE:
+            del self._answers[url]
+            return None
+        self._answers.move_to_end(url)
+        return kept[1]
+
+    def put(self, url, answer):
+        self._answers[url] = (_now(), answer)
+        self._answers.move_to_end(url)
+        while len(self._answers) > self.size:
+            self._answers.popitem(last=False)
 
 
 class RequestFailed(Exception):
@@ -126,21 +160,22 @@ class Request:
         # Logs in and gives the token, when first needed and when it has expired
         self.login = login
         self.auth_token = None
-        self.cache = {}
+        self.cache = Answers(CACHE_SIZE)
+        self.episode_cache = Answers(EPISODE_CACHE_SIZE)
 
-    def make_api_request(self, url):
-        return self._get_json(url)['data']
+    def make_api_request(self, url, episode=False):
+        return self._get_json(url, self.episode_cache if episode else self.cache)['data']
 
     def make_paged_request(self, url):
         """A page of a list: its data, and whether there is a next page"""
-        answer = self._get_json(url)
+        answer = self._get_json(url, self.cache)
         return answer['data'], bool((answer.get('links') or {}).get('next'))
 
-    def _get_json(self, url):
+    def _get_json(self, url, cache):
         """The API's answer. Raises HTTPError for a 404, what was asked for not being there, and
         RequestFailed for a request that failed."""
         logger.debug(f"about to make request to url {url}")
-        answer = self.cache.get(url, None)
+        answer = cache.get(url)
         if answer:
             return answer
         for expired in (False, True):
@@ -164,7 +199,7 @@ class Request:
             logger.error(f'Request {url} failed: HTTP {response.status_code}')
             raise RequestFailed(f'Request {url} failed: HTTP {response.status_code}')
         answer = response.json()
-        self.cache[url] = answer
+        cache.put(url, answer)
         return answer
 
     @staticmethod
@@ -466,7 +501,7 @@ class TVDB:
     def get_episode_extended(self, id: int, translations=False) -> dict:
         """Returns an episode extended dictionary, with its translations if asked"""
         url = self.url.episode_url(id, True, translations)
-        return self.request.make_api_request(url)
+        return self.request.make_api_request(url, episode=True)
 
     def get_person(self, id: int) -> dict:
         """Returns a person dictionary"""
@@ -587,16 +622,21 @@ def get_season_type(settings):
 
 class Client(object):
     _instance = None
+    _login = None
 
     def __new__(cls, settings=None):
         settings = settings or {}
-        if cls._instance is None:
-            pin = settings.get("pin", "")
-            gender = settings.get("gender", "Other")
+        # Logged in again when what the login sends changes, a PIN given or changed, rather than
+        # keep the first call's until Kodi restarts. Not for the uuid, which a call makes anew
+        # when the path's settings haven't one.
+        login = (settings.get("pin", ""), settings.get("gender", "Other"),
+                 settings.get("year", ""))
+        if cls._instance is None or cls._login != login:
+            pin, gender, birth_year = login
             uuid = settings.get("uuid", "")
-            birth_year = settings.get("year", "")
             cls._instance = TVDB(apikey, pin=pin, gender=gender,
                                  birthYear=birth_year, uuid=uuid)
+            cls._login = login
         return cls._instance
 
 
