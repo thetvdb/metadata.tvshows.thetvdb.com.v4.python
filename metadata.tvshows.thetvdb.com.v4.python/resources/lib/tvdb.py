@@ -152,10 +152,12 @@ class Url:
         url = "{}/series".format(self.base_url)
         return url
 
-    def series_url(self, id, extended=False):
+    def series_url(self, id, extended=False, translations=False):
         url = "{}/series/{}".format(self.base_url, id)
         if extended:
             url = "{}/extended".format(url)
+            if translations:
+                url = "{}?meta=translations".format(url)
         return url
 
     def movies_url(self, page=0):
@@ -174,10 +176,12 @@ class Url:
             url = "{}/extended?meta=episodes".format(url)
         return url
 
-    def episode_url(self, id, extended=False):
+    def episode_url(self, id, extended=False, translations=False):
         url = "{}/episodes/{}".format(self.base_url, id)
         if extended:
             url = "{}/extended".format(url)
+            if translations:
+                url = "{}?meta=translations".format(url)
         return url
 
     def episode_translation_url(self, id: int, language: str = "eng"):
@@ -321,9 +325,9 @@ class TVDB:
         url = self.url.series_url(id, False)
         return self.request.make_api_request(url)
 
-    def get_series_extended(self, id: int) -> dict:
-        """Returns an series extended dictionary"""
-        url = self.url.series_url(id, True)
+    def get_series_extended(self, id: int, translations=False) -> dict:
+        """Returns an series extended dictionary, with its translations if asked"""
+        url = self.url.series_url(id, True, translations)
         return self.request.make_api_request(url)
 
     def get_series_translation(self, id: int, lang: str) -> dict:
@@ -371,9 +375,9 @@ class TVDB:
         url = self.url.episode_translation_url(id, lang)
         return self.request.make_api_request(url)
 
-    def get_episode_extended(self, id: int) -> dict:
-        """Returns an episode extended dictionary"""
-        url = self.url.episode_url(id, True)
+    def get_episode_extended(self, id: int, translations=False) -> dict:
+        """Returns an episode extended dictionary, with its translations if asked"""
+        url = self.url.episode_url(id, True, translations)
         return self.request.make_api_request(url)
 
     def get_person(self, id: int) -> dict:
@@ -435,28 +439,10 @@ class TVDB:
 
     def get_series_details_api(self, id, settings=None) -> dict:
         settings = settings or {}
-        series = self.get_series_extended(id)
-        language = get_language(settings)
-        try:
-            translation = self.get_series_translation(id, language)
-        except requests.HTTPError as exc:
-            logger.warning(f'{language} translation is not available: {exc}')
-            translation = {}
-        overview = translation.get("overview") or ''
-        name = translation.get("name") or ''
-        if not (overview or name) and translation.get('language') != 'eng':
-            try:
-                english_info = self.get_series_translation(id, 'eng')
-            except requests.HTTPError as exc:
-                logger.warning(f'eng info is not available: {exc}')
-                english_info = {}
-            if not overview:
-                overview = english_info.get('overview') or ''
-            if not name:
-                name = english_info.get('name') or ''
-        if name:
-            series["name"] = name
-        series["overview"] = overview
+        # The translations come with the record, in the one request. A copy: the record kept
+        # serves calls in other languages.
+        series = dict(self.get_series_extended(id, translations=True))
+        series["name"], series["overview"] = get_texts(series, get_language(settings))
         return series
 
     def get_series_episodes_api(self, id, settings):
@@ -470,42 +456,30 @@ class TVDB:
 
     def get_episode_details_api(self, id, settings):
         try:
-            ep = self.get_episode_extended(id)
+            ep = dict(self.get_episode_extended(id, translations=True))
         except requests.HTTPError as e:
             logger.warning(f'No episode found with id={id}. [error: {e}]')
             return None
-
-        trans = None
-
-        primary_language = get_language(settings)
-        language_attempties = [primary_language] if primary_language == "eng" else [
-            primary_language, "eng"]
-        for language in language_attempties:
-            try:
-                trans = self.get_episode_translation(id, language)
-                break
-            except requests.HTTPError as e:
-                logger.warning(
-                    f'No episode found with id={id} and language={language}. [error: {e}]')
-        
-        if not trans:
-            return None
-
-        overview = trans.get("overview") or ''
-        name = trans.get("name") or ''
-        if not (overview and name) and trans['language'] != 'eng':
-            try:
-                english_info = self.get_episode_translation(id, 'eng')
-                if not overview:
-                    overview = english_info.get('overview') or ''
-                if not name:
-                    name = english_info.get('name') or ''
-            except requests.HTTPError as e:
-                logger.warning(
-                    f'No episode found with id={id} and language=eng . [error: {e}]')
-        ep["overview"] = overview
-        ep["name"] = name
+        ep["name"], ep["overview"] = get_texts(ep, get_language(settings))
         return ep
+
+
+def get_texts(record, language):
+    """A series' or episode's name and overview, each in the language, else in English, else the
+    record's own, which are in its original language. The record is an extended one with its
+    translations (meta=translations), among which an alias isn't a name."""
+    translations = record.get('translations') or {}
+    names = {}
+    for translation in translations.get('nameTranslations') or ():
+        if translation.get('name') and not translation.get('isAlias'):
+            names.setdefault(translation.get('language'), translation['name'])
+    overviews = {}
+    for translation in translations.get('overviewTranslations') or ():
+        if translation.get('overview'):
+            overviews.setdefault(translation.get('language'), translation['overview'])
+    name = names.get(language) or names.get('eng') or record.get('name') or ''
+    overview = overviews.get(language) or overviews.get('eng') or record.get('overview') or ''
+    return name, overview
 
 
 def get_language(path_settings):
