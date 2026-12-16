@@ -1,0 +1,20 @@
+name: Unit tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    # Python 3.8, Kodi 19's on some platforms, isn't built for later Ubuntus
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        python-version: ['3.8', '3.13']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Run the unit tests
+        run: python -m unittest discover -s tests -t tests -v
