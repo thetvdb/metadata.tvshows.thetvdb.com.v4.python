@@ -287,7 +287,7 @@ class Fault(Exception):
 class TVDB:
     """TheTVDB's API v4, stood in for. `faults` makes requests fail: a list of
     [part of the URL, [outcome, ...]], each outcome used once, in order, by the requests whose
-    URL has that part: an HTTP status, (status, headers), or 'reset'."""
+    URL has that part: an HTTP status, (status, headers), 'reset', or 'bug' (an exception)."""
 
     def __init__(self):
         self.shows = _shows()
@@ -325,6 +325,8 @@ class TVDB:
         status, reply_headers, payload = self._fault(url)
         if status == 'reset':
             raise simple_requests.ConnectionError('Connection reset by peer', url)
+        if status == 'bug':
+            raise RuntimeError('a bug')
         if status is None:
             status, reply_headers, payload = self.answer(method, url, headers, body)
         response = simple_requests.Response()

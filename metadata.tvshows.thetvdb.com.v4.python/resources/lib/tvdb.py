@@ -138,6 +138,7 @@ class Auth:
             loginInfo["pin"] = pin
             loginInfo["apikey"] = apikey_with_pin
         loginInfo.update(kwargs)
+        logger.hide(loginInfo["apikey"], pin)
         logger.debug("body in auth call")
         logger.debug(loginInfo)
         headers = {
@@ -150,6 +151,7 @@ class Auth:
             logger.error(f'Login failed: HTTP {response.status_code}')
             raise RequestFailed(f'Login failed: HTTP {response.status_code}')
         self.token = response.json()['data']['token']
+        logger.hide(self.token)
 
     def get_token(self):
         return self.token
