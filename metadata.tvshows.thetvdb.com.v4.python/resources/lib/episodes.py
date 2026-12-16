@@ -14,7 +14,7 @@ from .series import get_unique_ids, ARTWORK_URL_PREFIX
 # add the episodes of a series to the list
 
 
-def get_series_episodes(show_ids, settings, handle):
+def get_series_episodes(show_ids, settings, handle, seasons=None):
     logger.debug(f'Find episodes of tvshow with id {show_ids}')
     try:
         all_ids = json.loads(show_ids)
@@ -46,6 +46,15 @@ def get_series_episodes(show_ids, settings, handle):
 
     if not episodes:
         return  # an empty list: the show has none
+
+    if seasons:
+        # Kodi names the seasons of the files it has to match (seasons=1,2): only those are
+        # listed, when the show has them
+        wanted = [ep for ep in episodes if ep.get('seasonNumber') in seasons]
+        if wanted:
+            episodes = wanted
+        else:
+            logger.info(f'Show {show_id} has none of the seasons {sorted(seasons)}: all listed')
 
     # Kodi asks next for the details of the episodes it has files of, in this order: an episode
     # not kept is fetched together with the ones listed after it

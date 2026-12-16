@@ -80,6 +80,15 @@ def run():
         xbmcplugin.endOfDirectory(handle)
 
 
+def _seasons_wanted(params):
+    """The seasons Kodi 23 names for an episode list (seasons=1,2), or None for all"""
+    try:
+        return {int(n) for n in params.get('seasons', '').split(',') if n.strip()} or None
+    except ValueError:
+        logger.warning(f'seasons not read: {params.get("seasons")}')
+        return None
+
+
 def _unique_ids(params):
     """The unique ids Kodi passes with their types, {type: id}, or None: to getdetails when
     it refreshes a show (Kodi 22 and later), to getartwork (Kodi 23)"""
@@ -107,7 +116,8 @@ def _run_action(params, action, settings, title, year, handle):
     elif action == 'getepisodelist' and params.get('url'):
         logger.debug("about to call get series episodes")
         get_series_episodes(
-            urllib.parse.unquote_plus(params["url"]), settings, handle)
+            urllib.parse.unquote_plus(params["url"]), settings, handle,
+            _seasons_wanted(params))
     elif action == 'getepisodedetails' and params.get('url'):
         logger.debug("about to call get episode details")
         get_episode_details(
