@@ -5,7 +5,7 @@ import xbmcplugin
 import json
 
 from . import tvdb
-from .artwork import add_artworks
+from .artwork import add_artworks, find_show_id
 from .tvdb import get_language
 from .utils import logger
 
@@ -62,10 +62,18 @@ def search_series(title, settings, handle, year=None) -> None:
     )
 
 
-def get_series_details(id, settings, handle):
+def get_series_details(id, settings, handle, unique_ids=None):
     # get the details of the found series
     logger.debug(f'Find info of tvshow with id {id}')
     tvdb_client = tvdb.Client(settings)
+    if not id:
+        # Kodi 22 and later look a show they refresh up by the unique ids it has, with no url
+        id = find_show_id(tvdb_client, id, unique_ids)
+        if not id:
+            logger.info(f'No TVDB id for the show with the ids {unique_ids}')
+            xbmcplugin.setResolvedUrl(
+                handle, False, xbmcgui.ListItem(offscreen=True))
+            return
     show = tvdb_client.get_series_details_api(id, settings)
     if not show:
         xbmcplugin.setResolvedUrl(

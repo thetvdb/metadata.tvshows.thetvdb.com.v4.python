@@ -77,6 +77,17 @@ def run():
         xbmcplugin.endOfDirectory(handle)
 
 
+def _unique_ids(params):
+    """The unique ids Kodi passes with their types, {type: id}, or None: to getdetails when
+    it refreshes a show (Kodi 22 and later), to getartwork (Kodi 23)"""
+    try:
+        unique_ids = json.loads(params.get('uniqueIDs') or 'null')
+    except ValueError:
+        logger.warning(f'uniqueIDs not read: {params.get("uniqueIDs")}')
+        return None
+    return unique_ids if isinstance(unique_ids, dict) and unique_ids else None
+
+
 def _run_action(params, action, settings, title, year, handle):
     """Makes the call Kodi asked for: False when it can't, its action unknown or what it needs
     missing"""
@@ -85,10 +96,11 @@ def _run_action(params, action, settings, title, year, handle):
     if action == 'find' and title is not None:
         logger.debug("about to call search series")
         search_series(title, settings, handle, year)
-    elif action == 'getdetails' and params.get('url'):
+    elif action == 'getdetails' and (params.get('url') or _unique_ids(params)):
         logger.debug("about to call get series details")
         get_series_details(
-            urllib.parse.unquote_plus(params["url"]), settings, handle)
+            urllib.parse.unquote_plus(params.get("url", "")), settings, handle,
+            _unique_ids(params))
     elif action == 'getepisodelist' and params.get('url'):
         logger.debug("about to call get series episodes")
         get_series_episodes(
@@ -97,10 +109,10 @@ def _run_action(params, action, settings, title, year, handle):
         logger.debug("about to call get episode details")
         get_episode_details(
             urllib.parse.unquote_plus(params["url"]), settings, handle)
-    elif action == 'getartwork' and params.get('id'):
+    elif action == 'getartwork' and (params.get('id') or _unique_ids(params)):
         logger.debug("about to call get artworks")
         get_artworks(urllib.parse.unquote_plus(
-            params["id"]), settings, handle)
+            params.get("id", "")), settings, handle, _unique_ids(params))
     elif params['action'].lower() == 'nfourl' and params.get('nfo'):
         logger.debug('performing nfourl action')
         get_show_id_from_nfo(params['nfo'], settings, handle)

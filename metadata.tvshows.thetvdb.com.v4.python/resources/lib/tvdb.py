@@ -344,6 +344,11 @@ class Url:
         url = "{}/tags/options/{}".format(self.base_url, id)
         return url
 
+    def search_remote_id_url(self, remote_id):
+        url = "{}/search/remoteid/{}".format(
+            self.base_url, urllib.parse.quote(str(remote_id), safe=''))
+        return url
+
     def search_url(self, query, filters):
         filters["query"] = query
         qs = urllib.parse.urlencode(filters)
@@ -569,6 +574,26 @@ class TVDB:
         series = dict(self.get_series_extended(id, translations=True))
         series["name"], series["overview"] = get_texts(series, get_language(settings))
         return series
+
+    def find_series_by_remote_id(self, remote_id, source_name):
+        """The TVDB id of the series whose id on another site (source_name, such as "IMDB") is
+        remote_id, or None. A bare number can be any site's, of a movie or a series: a series is
+        taken only when its own record has that id for that site."""
+        results = self.request.make_api_request(self.url.search_remote_id_url(remote_id))
+        for result in results or ():
+            series = result.get('series') if isinstance(result, dict) else None
+            if not series or not series.get('id'):
+                continue
+            try:
+                record = self.get_series_extended(series['id'], translations=True)
+            except requests.HTTPError:
+                continue
+            for other in record.get('remoteIds') or ():
+                if other.get('sourceName') == source_name and \
+                        str(other.get('id')) == str(remote_id):
+                    return str(series['id'])
+        logger.info(f'No series found by its {source_name} id {remote_id}')
+        return None
 
     def get_series_episodes_api(self, id, settings):
         season_type = get_season_type(settings)

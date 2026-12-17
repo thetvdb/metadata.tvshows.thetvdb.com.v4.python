@@ -157,7 +157,7 @@ class TestCallsNotMade(AddonTest):
 
     def test_details_without_a_url(self):
         # Kodi 22 and later ask for a refreshed show's details with an empty url and its unique ids
-        for params in ({}, {'url': ''}, {'url': '', 'uniqueIDs': '{"imdb": "tt0000100"}'}):
+        for params in ({}, {'url': ''}, {'url': '', 'uniqueIDs': '{"anidb": "5"}'}):
             for action in ('getdetails', 'getepisodedetails'):
                 self.assertEqual([r[:2] for r in self.call(action, **params)],
                                  [('resolved', False)], (action, params))
