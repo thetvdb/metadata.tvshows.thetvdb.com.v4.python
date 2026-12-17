@@ -131,6 +131,26 @@ class TestNfo(AddonTest):
         items = self.listed(self.call('NfoUrl', nfo='https://thetvdb.com/?tab=series&id=100'))
         self.assertEqual([url for url, _ in items], ['100'])
 
+    def test_nfo_series_url(self):
+        # thetvdb.com/series/<slug>, looked up with the API rather than on the site's page
+        items = self.listed(self.call('NfoUrl', nfo='https://www.thetvdb.com/series/show-one'))
+        self.assertEqual([url for url, _ in items], ['100'])
+        self.assertEqual(self.api.api_requests(), ['/v4/series/slug/show-one'])
+
+    def test_nfo_series_url_with_an_id(self):
+        # Nfo files have the series' id there too, whose page on the site is a 404
+        for _ in range(2):
+            items = self.listed(self.call('NfoUrl', nfo='https://thetvdb.com/series/300'))
+            self.assertEqual([url for url, _ in items], ['300'])
+        self.assertEqual(self.api.api_requests(), ['/v4/series/slug/300'])
+        self.assertFalse([message for level, message in self.kodi.logs if level >= 3])
+
+    def test_nfo_series_url_not_found(self):
+        # Taken as it is, as before, and not found when Kodi asks for its details
+        items = self.listed(self.call('NfoUrl', nfo='https://thetvdb.com/series/no-such-show'))
+        self.assertEqual([url for url, _ in items], ['no-such-show'])
+        self.assertTrue(self.kodi.logged('No series found by its slug no-such-show'))
+
     def test_episode_nfo(self):
         self.assertEqual(self.listed(self.call('NfoUrl', nfo='<episodedetails/>')), [])
 

@@ -95,10 +95,10 @@ class RequestFailed(Exception):
     asked for isn't there."""
 
 
-def send(label, request, parse_json=True):
+def send(label, request):
     """The response to a request, made by calling request(), sent again once after a failure
     that may pass: no answer, a 5xx, a 429 (after the pause its Retry-After asks, within limits)
-    or, for JSON, an answer that isn't. Any other status is the answer, a 404 or 401 among them.
+    or an answer that isn't JSON. Any other status is the answer, a 404 or 401 among them.
 
     Raises RequestFailed when the request still fails.
     """
@@ -115,7 +115,7 @@ def send(label, request, parse_json=True):
                 pause = _retry_after(response.headers)
             elif status >= 500:
                 reason = f'HTTP {status}'
-            elif not (parse_json and response.ok):
+            elif not response.ok:
                 return response
             else:
                 try:
@@ -252,19 +252,6 @@ class Request:
                 self.auth_token = self.login()
             return self.auth_token
 
-    @staticmethod
-    def make_web_request(url):
-        logger.debug(f"about to make request to url {url}")
-        headers = {
-            'User-Agent': USER_AGENT,
-            'Accept': 'text/html',
-        }
-        response = send(f'Request {url}', lambda: requests.get(
-            url, headers=headers, timeout=TIMEOUT), parse_json=False)
-        if not response.ok:
-            response.raise_for_status()
-        return response.text
-
 
 class Url:
     def __init__(self):
@@ -393,6 +380,9 @@ class Url:
     def tag_option_url(self, id):
         url = "{}/tags/options/{}".format(self.base_url, id)
         return url
+
+    def series_slug_url(self, slug):
+        return "{}/series/slug/{}".format(self.base_url, urllib.parse.quote(str(slug), safe=''))
 
     def search_remote_id_url(self, remote_id):
         url = "{}/search/remoteid/{}".format(
@@ -625,6 +615,16 @@ class TVDB:
         series = dict(self.get_series_extended(id, translations=True))
         series["name"], series["overview"] = get_texts(series, get_language(settings))
         return series
+
+    def find_series_by_slug(self, slug):
+        """The TVDB id of the series at thetvdb.com/series/<slug>, or None. The API takes a
+        series' id for its slug too, as nfo files have it."""
+        try:
+            series = self.request.make_api_request(self.url.series_slug_url(slug))
+        except requests.HTTPError:
+            logger.info(f'No series found by its slug {slug}')
+            return None
+        return str(series['id']) if series and series.get('id') else None
 
     def find_series_by_remote_id(self, remote_id, source_name):
         """The TVDB id of the series whose id on another site (source_name, such as "IMDB") is

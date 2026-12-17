@@ -482,7 +482,9 @@ class TVDB:
             return REMOTE_IDS.get(p[2], []), None
         if p[0] == 'series' and len(p) >= 2:
             if p[1] == 'slug' and len(p) == 3:
-                show = next((s for s in self.shows.values() if s['slug'] == p[2]), None)
+                # A series' id is taken for its slug too
+                show = next((s for s in self.shows.values() if s['slug'] == p[2]), None) or \
+                    (self.shows.get(int(p[2])) if p[2].isdigit() else None)
                 return (_base(show) if show else None), None
             show = self.shows.get(int(p[1])) if p[1].isdigit() else None
             if show is None:
