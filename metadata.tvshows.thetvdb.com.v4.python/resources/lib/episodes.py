@@ -5,6 +5,7 @@ import xbmcplugin
 import json
 
 from . import tvdb
+from .infotag import add_artwork, set_cast, set_details, set_unique_ids
 from .nfo import parse_episode_guide_url
 from .utils import logger
 from .series import get_unique_ids, ARTWORK_URL_PREFIX
@@ -13,8 +14,13 @@ from .series import get_unique_ids, ARTWORK_URL_PREFIX
 # add the episodes of a series to the list
 
 
-def get_series_episodes(show_ids, settings, handle):
-    logger.debug(f'Find episodes of tvshow with id {id}')
+# The most episodes whose details an episode list gives (complete=1). TheTVDB has no list with
+# them, so each is a request; a longer list is left to getepisodedetails, for each file matched.
+MAX_COMPLETE_EPISODES = 500
+
+
+def get_series_episodes(show_ids, settings, handle, seasons=None, complete=False):
+    logger.debug(f'Find episodes of tvshow with id {show_ids}')
     try:
         all_ids = json.loads(show_ids)
         show_id = all_ids.get('tvdb')
@@ -44,11 +50,45 @@ def get_series_episodes(show_ids, settings, handle):
     episodes = client.get_series_episodes_api(show_id, settings)
 
     if not episodes:
-        xbmcplugin.setResolvedUrl(
-            handle, False, xbmcgui.ListItem(offscreen=True))
-        return
+        return  # an empty list: the show has none
+
+    if seasons:
+        # Kodi names the seasons of the files it has to match (seasons=1,2): only those are
+        # listed, when the show has them
+        wanted = [ep for ep in episodes if ep.get('seasonNumber') in seasons]
+        if wanted:
+            episodes = wanted
+        else:
+            logger.info(f'Show {show_id} has none of the seasons {sorted(seasons)}: all listed')
+
+    # Kodi asks next for the details of the episodes it has files of, in this order: an episode
+    # not kept is fetched together with the ones listed after it
+    client.listed.put(show_id, [ep['id'] for ep in episodes])
+
+    # Kodi 23's scanner (xbmc/xbmc#30426) takes an episode's details from its list item, when the
+    # list gives them (complete=1), rather than call getepisodedetails for it
+    full = {}
+    if complete:
+        if len(episodes) <= MAX_COMPLETE_EPISODES:
+            full = client.get_episodes_details_api([ep['id'] for ep in episodes], settings)
+        else:
+            logger.info(f'{len(episodes)} episodes listed without their details, more than '
+                        f'{MAX_COMPLETE_EPISODES}')
 
     for ep in episodes:
+        if ep['id'] in full:
+            # As getepisodedetails gives them. An item without them, unmarked, Kodi takes only
+            # the list's fields of, and asks getepisodedetails for if it matches a file.
+            liz = _episode_item(full[ep['id']], {'season': ep['seasonNumber'],
+                                                 'episode': ep['number']})
+            liz.setProperty('video.complete', 'true')
+            xbmcplugin.addDirectoryItem(
+                handle=handle,
+                url=str(ep['id']),
+                listitem=liz,
+                isFolder=True
+                )
+            continue
         liz = xbmcgui.ListItem(ep['name'], offscreen=True)
         details = {
             'title': ep['name'],
@@ -63,7 +103,7 @@ def get_series_episodes(show_ids, settings, handle):
             details['aired'] = ep['aired']
         logger.debug("details in episodes.py")
         logger.debug(details)
-        liz.setInfo('video', details)
+        set_details(liz, details)
         xbmcplugin.addDirectoryItem(
             handle=handle, 
             url=str(ep['id']),
@@ -80,6 +120,14 @@ def get_episode_details(id, settings, handle):
         xbmcplugin.setResolvedUrl(
             handle, False, xbmcgui.ListItem(offscreen=True))
         return
+    xbmcplugin.setResolvedUrl(
+        handle=handle,
+        succeeded=True,
+        listitem=_episode_item(ep))
+
+
+def _episode_item(ep, listed=None):
+    """An episode's details on a list item, with the list's own fields given, if any"""
     liz = xbmcgui.ListItem(ep["name"], offscreen=True)
     cast = get_episode_cast(ep)
     rating = get_rating(ep)
@@ -109,21 +157,19 @@ def get_episode_details(id, settings, handle):
         details['sortepisode'] = ep.get("airsBeforeEpisode")
     if tags:
         details["tag"] = tags
+    if listed:
+        details.update(listed)
 
-
-    liz.setInfo('video', details)
+    set_details(liz, details)
 
     unique_ids = get_unique_ids(ep)
-    liz.setUniqueIDs(unique_ids, 'tvdb')
+    set_unique_ids(liz, unique_ids, 'tvdb')
     guest_stars = cast['guest_stars']
     if guest_stars:
-        liz.setCast(guest_stars)
+        set_cast(liz, guest_stars)
     if ep.get("image"):
-        liz.addAvailableArtwork(ep["image"], 'thumb')
-    xbmcplugin.setResolvedUrl(
-        handle=handle, 
-        succeeded=True,
-        listitem=liz)
+        add_artwork(liz, ep["image"], 'thumb')
+    return liz
 
 
 def get_episode_cast(ep):
@@ -134,7 +180,7 @@ def get_episode_cast(ep):
             if char['peopleType'] == 'Writer':
                 cast['writers'].append(char['personName'])
             elif char['peopleType'] == 'Director':
-                cast['writers'].append(char['personName'])
+                cast['directors'].append(char['personName'])
             elif char['peopleType'] == 'Guest Star':
                 person_info = {'name': char.get('personName') or ''}
                 thumbnail = char.get('image') or char.get('personImgURL') or ''
