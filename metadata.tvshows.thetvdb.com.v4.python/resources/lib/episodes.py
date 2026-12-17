@@ -5,6 +5,7 @@ import xbmcplugin
 import json
 
 from . import tvdb
+from .infotag import add_artwork, set_cast, set_details, set_unique_ids
 from .nfo import parse_episode_guide_url
 from .utils import logger
 from .series import get_unique_ids, ARTWORK_URL_PREFIX
@@ -14,7 +15,7 @@ from .series import get_unique_ids, ARTWORK_URL_PREFIX
 
 
 def get_series_episodes(show_ids, settings, handle):
-    logger.debug(f'Find episodes of tvshow with id {id}')
+    logger.debug(f'Find episodes of tvshow with id {show_ids}')
     try:
         all_ids = json.loads(show_ids)
         show_id = all_ids.get('tvdb')
@@ -44,10 +45,11 @@ def get_series_episodes(show_ids, settings, handle):
     episodes = client.get_series_episodes_api(show_id, settings)
 
     if not episodes:
-        xbmcplugin.setResolvedUrl(
-            handle, False, xbmcgui.ListItem(offscreen=True))
-        return
+        return  # an empty list: the show has none
 
+    # Kodi asks next for the details of the episodes it has files of, in this order: an episode
+    # not kept is fetched together with the ones listed after it
+    client.listed.put(show_id, [ep['id'] for ep in episodes])
     for ep in episodes:
         liz = xbmcgui.ListItem(ep['name'], offscreen=True)
         details = {
@@ -63,7 +65,7 @@ def get_series_episodes(show_ids, settings, handle):
             details['aired'] = ep['aired']
         logger.debug("details in episodes.py")
         logger.debug(details)
-        liz.setInfo('video', details)
+        set_details(liz, details)
         xbmcplugin.addDirectoryItem(
             handle=handle, 
             url=str(ep['id']),
@@ -111,15 +113,15 @@ def get_episode_details(id, settings, handle):
         details["tag"] = tags
 
 
-    liz.setInfo('video', details)
+    set_details(liz, details)
 
     unique_ids = get_unique_ids(ep)
-    liz.setUniqueIDs(unique_ids, 'tvdb')
+    set_unique_ids(liz, unique_ids, 'tvdb')
     guest_stars = cast['guest_stars']
     if guest_stars:
-        liz.setCast(guest_stars)
+        set_cast(liz, guest_stars)
     if ep.get("image"):
-        liz.addAvailableArtwork(ep["image"], 'thumb')
+        add_artwork(liz, ep["image"], 'thumb')
     xbmcplugin.setResolvedUrl(
         handle=handle, 
         succeeded=True,
@@ -134,7 +136,7 @@ def get_episode_cast(ep):
             if char['peopleType'] == 'Writer':
                 cast['writers'].append(char['personName'])
             elif char['peopleType'] == 'Director':
-                cast['writers'].append(char['personName'])
+                cast['directors'].append(char['personName'])
             elif char['peopleType'] == 'Guest Star':
                 person_info = {'name': char.get('personName') or ''}
                 thumbnail = char.get('image') or char.get('personImgURL') or ''
