@@ -63,10 +63,21 @@ class TestLogin(AddonTest):
         self.resolved(self.call('getdetails', url='100'))
         self.assertEqual(len(self.api.logins), 1)
 
-    def test_a_uuid_made_for_each_call(self):
+    def test_one_uuid_for_the_calls(self):
+        # A source set up before the add-on made a uuid has none in its path settings: the
+        # add-on's own is made once, saved, and sent with the login
         self.listed(self.call('find', {'uuid': ''}, title='Show One'))
+        made = self.kodi.addon_settings.get('uuid')
+        self.assertTrue(made)
         self.resolved(self.call('getdetails', {'uuid': ''}, url='100'))
+        self.assertEqual(self.kodi.addon_settings['uuid'], made)
         self.assertEqual(len(self.api.logins), 1)
+        self.assertEqual(self.api.logins[0]['uuid'], made)
+
+    def test_the_uuid_of_the_path_settings(self):
+        self.listed(self.call('find', title='Show One'))
+        self.assertNotIn('uuid', self.kodi.addon_settings)
+        self.assertEqual(self.api.logins[0]['uuid'], 'test-uuid')
 
     def test_a_pin_given(self):
         self.listed(self.call('find', title='Show One'))

@@ -35,11 +35,14 @@ def run():
     title = urllib.parse.unquote_plus(_title)
     year = params.get("year", None)
 
-    uuid = settings.get("uuid", None)
-    if not uuid or uuid == "":
+    # A source's path settings have a uuid only when it was set up after the add-on had made one.
+    # The others take the add-on's own, made and saved once: setSetting() rewrites the settings
+    # file each time.
+    uuid = settings.get("uuid") or ADDON.getSetting("uuid")
+    if not uuid:
         uuid = create_uuid()
         ADDON.setSetting("uuid", uuid)
-        settings["uuid"] = uuid
+    settings["uuid"] = uuid
 
 
     logger.debug("settings:")
